@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Uzb-GPT Mini (LibreTranslate bilan)</title>
+  <style>
+    :root{
+      --bg:#0f1724;
+      --panel:rgba(255,255,255,0.04);
+      --accent:#00eaff;
+      --pink:#ff4081;
+      --text:#e6eef8;
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0;
+      min-height:100vh;
+      font-family:Inter,Arial,sans-serif;
+      background:var(--bg);
+      color:var(--text);
+      display:flex;
+      flex-direction:column;
+    }
+    .chat{flex:1;overflow:auto;padding:16px 16px 140px 16px;gap:10px;display:flex;flex-direction:column}
+    .msg{max-width:86%;padding:10px 12px;border-radius:12px;word-break:break-word}
+    .user{align-self:flex-end;background:linear-gradient(135deg,#00eaff,#0061ff);color:#fff}
+    .bot{align-self:flex-start;background:var(--panel);color:var(--text)}
+    .code-block{background:rgba(0,0,0,0.6);padding:12px;border-radius:10px;font-family:ui-monospace,monospace;font-size:13px;color:#e6eef8;max-height:420px;overflow:auto;border:1px solid rgba(255,255,255,0.03)}
+    .actions{display:flex;gap:8px;margin-top:8px}
+    .btn{background:transparent;border:1px solid rgba(255,255,255,0.08);color:var(--text);padding:6px 10px;border-radius:8px;cursor:pointer}
+    .btn.primary{background:var(--pink);border:none;color:#fff}
+    .input-bar{
+      position:fixed;
+      left:0;
+      right:0;
+      bottom:0;
+      display:flex;
+      padding:10px;
+      gap:8px;
+      background:linear-gradient(180deg, rgba(0,0,0,0.35), rgba(0,0,0,0.5));
+      align-items:center;
+      backdrop-filter: blur(6px);
+    }
+    #uinput{flex:1;padding:12px;border-radius:999px;border:none;outline:none;background:rgba(255,255,255,0.03);color:var(--text)}
+    #send,#searchBtn{padding:10px 14px;border-radius:999px;border:none;background:var(--pink);color:#fff;cursor:pointer}
+    .small{font-size:13px;color:rgba(255,255,255,0.7);margin-left:8px}
+    .spinner{display:inline-block;margin-left:8px}
+
+    /* Translate toggle button + panel (LibreTranslate) */
+    #translateToggle {
+      position:fixed;
+      right:16px;
+      bottom:92px; /* above input-bar */
+      width:48px;
+      height:48px;
+      border-radius:50%;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      background:var(--pink);
+      color:#fff;
+      font-size:20px;
+      cursor:pointer;
+      box-shadow:0 8px 20px rgba(0,0,0,0.35);
+      z-index:9999;
+    }
+    #lt_translate_panel {
+      position:fixed;
+      right:16px;
+      bottom:150px;
+      z-index:9999;
+      display:none;
+      background:rgba(255,255,255,0.98);
+      color:#000;
+      border-radius:8px;
+      padding:10px;
+      box-shadow:0 8px 28px rgba(0,0,0,0.35);
+      font-size:13px;
+      width:260px;
+    }
+    #lt_translate_panel label{display:block;margin-bottom:6px;font-weight:600}
+    #lt_translate_panel select, #lt_translate_panel input, #lt_translate_panel textarea {width:100%;padding:6px;margin-bottom:8px;border-radius:6px;border:1px solid #ddd}
+    #lt_translate_panel button {width:100%;padding:8px;border-radius:8px;border:none;background:#0061ff;color:#fff;cursor:pointer}
+    #lt_translate_panel .muted{font-size:12px;color:#333;margin-top:6px}
+    @media(max-width:520px){
+      #translateToggle{right:10px;bottom:84px;width:44px;height:44px}
+      #lt_translate_panel{right:10px;bottom:140px;padding:8px;font-size:12px;width:220px}
+      .chat{padding-bottom:160px}
+    }
+  </style>
+</head>
+<body>
+  <!-- LibreTranslate small UI -->
+  <div id="lt_translate_panel" aria-hidden="true">
+    <label>Tarjima (LibreTranslate)</label>
+    <select id="lt_target">
+      <option value="uz">Oʻzbekcha (uz)</option>
+      <option value="ru">Русский (ru)</option>
+      <option value="en">English (en)</option>
+      <option value="tr">Türkçe (tr)</option>
+    </select>
+
+    <textarea id="lt_custom_text" placeholder="Ixtiyoriy: o'zingiz matn kiritsangiz, shu tarjima qilinadi (bo'sh qoldiring so'nggi bot xabarini tarjima qiladi)" rows="3"></textarea>
+
+    <button id="lt_translate_last">Oxirgi bot xabarini tarjima qil</button>
+    <button id="lt_translate_all" style="margin-top:6px;background:#00a86b;">Barchani tarjima qil</button>
+    <div class="muted">Manba: <strong>https://libretranslate.de</strong> (ochiq jamoat instansiyasi). Agar ishlamasa, o'zingiz serverga LibreTranslate o'rnating.</div>
+  </div>
+
+  <div id="translateToggle" title="Tarjima">🌐</div>
+
+  <div class="chat" id="chat" role="log" aria-live="polite"></div>
+
+  <div class="input-bar">
+    <input id="uinput" placeholder="Xabar kiriting yoki qidiruv so‘rovi yozing" autocomplete="off" />
+    <button id="send" aria-label="Yuborish">Yubor</button>
+    <button id="searchBtn" aria-label="Qidirish">🔍 Qidir</button>
+  </div>
+
+  <script>
+    /****************************************************************
+     * Uzb-GPT UI with LibreTranslate integration (no API key needed)
+     * - Translates last bot message or all bot messages via
+     *   LibreTranslate public instance (https://libretranslate.de).
+     * - For production, self-host LibreTranslate and update ENDPOINT.
+     ****************************************************************/
+
+    // If you host self instance, change this to your endpoint:
+    const LIBRETRANSLATE_ENDPOINT = 'https://libretranslate.de/translate';
+
+    const chat = document.getElementById('chat');
+    const uinput = document.getElementById('uinput');
+    const send = document.getElementById('send');
+    const searchBtn = document.getElementById('searchBtn');
+    const translateToggle = document.getElementById('translateToggle');
+    const ltPanel = document.getElementById('lt_translate_panel');
+    const ltTarget = document.getElementById('lt_target');
+    const ltCustom = document.getElementById('lt_custom_text');
+    const ltTranslateLast = document.getElementById('lt_translate_last');
+    const ltTranslateAll = document.getElementById('lt_translate_all');
+
+    function addTextMessage(txt, cls='bot') {
+      const div = document.createElement('div');
+      div.className = 'msg ' + cls;
+      div.textContent = txt;
+      chat.appendChild(div);
+      div.scrollIntoView({behavior:'smooth',block:'end'});
+      return div;
+    }
+
+    function addCodeMessage(codeText) {
+      const wrapper = document.createElement('div');
+      wrapper.className = 'msg bot';
+
+      const meta = document.createElement('div');
+      meta.style.marginBottom = '8px';
+      meta.innerHTML = '<strong>Kod bloki</strong> <span class="small">(Copy yoki Run qiling)</span>';
+
+      const pre = document.createElement('pre');
+      pre.className = 'code-block';
+      pre.textContent = codeText;
+
+      const actions = document.createElement('div');
+      actions.className = 'actions';
+
+      const copyBtn = document.createElement('button');
+      copyBtn.className = 'btn';
+      copyBtn.textContent = 'Copy';
+      copyBtn.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(codeText);
+          const ok = document.createElement('span'); ok.className='small'; ok.textContent=' Nusxa olindi';
+          copyBtn.after(ok);
+          setTimeout(()=> ok.remove(),1800);
+        } catch (e) { alert('Clipboardga yozilmadi: '+ (e.message||e)); }
+      };
+
+      const runBtn = document.createElement('button');
+      runBtn.className = 'btn primary';
+      runBtn.textContent = 'Run';
+      runBtn.onclick = () => openInNewTab(codeText);
+
+      actions.appendChild(copyBtn);
+      actions.appendChild(runBtn);
+
+      wrapper.appendChild(meta);
+      wrapper.appendChild(pre);
+      wrapper.appendChild(actions);
+      chat.appendChild(wrapper);
+      wrapper.scrollIntoView({behavior:'smooth',block:'end'});
+    }
+
+    function openInNewTab(html) {
+      try {
+        const blob = new Blob([html], { type: 'text/html' });
+        const url = URL.createObjectURL(blob);
+        window.open(url, '_blank');
+        setTimeout(()=> URL.revokeObjectURL(url), 60000);
+      } catch (e) {
+        const w = window.open();
+        if (w) {
+          w.document.open();
+          w.document.write(html);
+          w.document.close();
+        } else {
+          alert('Yangi oynani ochib bo‘lmadi.');
+        }
+      }
+    }
+
+    function renderBotReply(reply) {
+      if (!reply) { addTextMessage("Bo‘sh javob", "bot"); return; }
+
+      if (Array.isArray(reply)) {
+        reply.forEach(r => renderBotReply(r));
+        return;
+      }
+
+      if (typeof reply === "string") {
+        addTextMessage(reply, "bot");
+        return;
+      }
+
+      if (reply.type === "text") {
+        addTextMessage(reply.content, "bot");
+      } else if (reply.type === "code") {
+        addCodeMessage(reply.content);
+      }
+    }
+
+    function sendMessage() {
+      const text = uinput.value.trim();
+      if (!text) return;
+      const ud = document.createElement('div');
+      ud.className='msg user';
+      ud.textContent = text;
+      chat.appendChild(ud);
+      ud.scrollIntoView({behavior:'smooth',block:'end'});
+      uinput.value = '';
+
+      try {
+        if (typeof getBotReply !== 'function') {
+          addTextMessage('Xato: getBotReply topilmadi. uzbgptanswers.js yuklanganligini tekshiring.', 'bot');
+          return;
+        }
+        const reply = getBotReply(text); // synchronous handler
+        setTimeout(()=> renderBotReply(reply), 200);
+      } catch (err) {
+        addTextMessage('Xato: uzbgptanswers.js ishlashida xatolik bor.', 'bot');
+        console.error(err);
+      }
+    }
+
+    uinput.addEventListener('keydown', (e)=> { if (e.key==='Enter') sendMessage(); });
+    send.addEventListener('click', sendMessage);
+
+    // --- Qidiruv tugmasi ishlashi (search.js.da searchDuckDuckGo funksiya bo'lishi kerak) ---
+    async function onSearchClicked() {
+      const rawQuery = uinput.value.trim();
+      if (!rawQuery) { addTextMessage("Qidiruv so‘rovini kiriting.", "bot"); return; }
+
+      // show user original query (do not reveal the hidden suffix)
+      const ud = document.createElement('div');
+      ud.className='msg user';
+      ud.textContent = "🔍 " + rawQuery;
+      chat.appendChild(ud);
+      ud.scrollIntoView({behavior:'smooth',block:'end'});
+      uinput.value = '';
+
+      // show loading
+      const loading = addTextMessage("Qidirilmoqda... iltimos kuting", "bot");
+
+      try {
+        if (typeof searchDuckDuckGo !== 'function') {
+          throw new Error('searchDuckDuckGo funksiyasi topilmadi — search.js yuklanganligiga ishonch hosil qiling.');
+        }
+
+        // Build hidden query: append "uz.wikipedia.org" unless user already included it
+        let hiddenQuery = rawQuery;
+        const lower = rawQuery.toLowerCase();
+        if (!lower.includes('uz.wikipedia.org') && !lower.includes('uz.wekipedia.org') && !lower.includes('site:uz.wikipedia.org')) {
+          hiddenQuery = rawQuery + ' uz.wikipedia.org';
+        }
+
+        // Call search with hiddenQuery (user still sees only rawQuery)
+        const res = await searchDuckDuckGo(hiddenQuery);
+
+        // put search result (string or HTML-safe text)
+        loading.textContent = res;
+      } catch (err) {
+        loading.textContent = 'Qidiruv xatosi: ' + (err.message || String(err));
+        console.error(err);
+      }
+    }
+
+    searchBtn.addEventListener('click', onSearchClicked);
+
+    // Translate toggle panel
+    translateToggle.addEventListener('click', () => {
+      ltPanel.style.display = ltPanel.style.display === 'block' ? 'none' : 'block';
+    });
+
+    addTextMessage('Salom! Men Uzb-GPT Miniman. Savol bering yoki qidiruv uchun so‘z kiriting va 🔍 tugmasini bosing.', 'bot');
+
+    // small console helper
+    console.log('Uzb-GPT UI loaded. getBotReply available?', typeof getBotReply);
+
+    /********** LIBRETRANSLATE FUNCTIONS (no API key) **********/
+
+    async function translateLibre(text, target = 'uz') {
+      // If empty text, return empty
+      if (!text || !text.trim()) return '';
+
+      // Build request payload
+      const payload = {
+        q: text,
+        source: "auto",
+        target: target,
+        format: "text"
+      };
+
+      // Call LibreTranslate public endpoint
+      const res = await fetch(LIBRETRANSLATE_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      if (!res.ok) {
+        const txt = await res.text().catch(()=> '');
+        throw new Error('LibreTranslate xatosi: ' + res.status + ' ' + txt);
+      }
+
+      const data = await res.json();
+      // data translatedText or data.translatedText depending on instance
+      if (data && (data.translatedText || data.translated_text || data[0]?.translatedText)) {
+        return data.translatedText || data.translated_text || (data[0] && data[0].translatedText) || '';
+      }
+      // Some instances return { translatedText: "..." }
+      if (data && data.translatedText) return data.translatedText;
+      // Fallback: if object with translations array
+      if (data && Array.isArray(data) && data[0] && data[0].translatedText) return data[0].translatedText;
+
+      throw new Error('Tarjima javobi kutilmagan formatda.');
+    }
+
+    // helper: find last bot text node (skip code-block wrappers)
+    function findLastBotTextNode() {
+      const bots = Array.from(document.querySelectorAll('.msg.bot'));
+      for (let i = bots.length - 1; i >= 0; i--) {
+        const el = bots[i];
+        if (el.querySelector('.code-block')) continue;
+        const txt = el.textContent && el.textContent.trim();
+        if (txt) return { el, txt };
+      }
+      return null;
+    }
+
+    // Translate last bot message (or custom text if provided)
+    ltTranslateLast.addEventListener('click', async () => {
+      try {
+        ltTranslateLast.textContent = 'Tarjima qilinmoqda...';
+        const custom = ltCustom.value && ltCustom.value.trim();
+        const target = ltTarget.value || 'uz';
+
+        let textToTranslate = custom;
+        if (!textToTranslate) {
+          const node = findLastBotTextNode();
+          if (!node) { alert('Botning matn xabari topilmadi. Kod bloklari tarjima qilinmaydi.'); ltTranslateLast.textContent='Oxirgi bot xabarini tarjima qil'; return; }
+          textToTranslate = node.txt;
+        }
+
+        const translated = await translateLibre(textToTranslate, target);
+        addTextMessage(`[Tarjima → ${target}] ${translated}`, 'bot');
+      } catch (e) {
+        alert('Tarjima xatosi: ' + (e.message || e));
+      } finally {
+        ltTranslateLast.textContent = 'Oxirgi bot xabarini tarjima qil';
+      }
+    });
+
+    // Translate all bot messages (sequentially, with small delay)
+    ltTranslateAll.addEventListener('click', async () => {
+      try {
+        ltTranslateAll.textContent = 'Barchasi tarjima qilinmoqda...';
+        const bots = Array.from(document.querySelectorAll('.msg.bot'));
+        const target = ltTarget.value || 'uz';
+        for (const el of bots) {
+          if (el.querySelector('.code-block')) continue;
+          const text = el.textContent && el.textContent.trim();
+          if (!text) continue;
+          try {
+            const tr = await translateLibre(text, target);
+            addTextMessage(`[Tarjima → ${target}] ${tr}`, 'bot');
+            // small delay to avoid rate-limit
+            await new Promise(r => setTimeout(r, 350));
+          } catch (errInner) {
+            console.error('Bitta xabar tarjima xatosi', errInner);
+            addTextMessage('[Tarjima xatosi: ' + (errInner.message||errInner) + ']', 'bot');
+          }
+        }
+      } catch (e) {
+        alert('Barcha tarjima xatosi: ' + (e.message || e));
+      } finally {
+        ltTranslateAll.textContent = 'Barchani tarjima qil';
+      }
+    });
+
+    /********** END LIBRETRANSLATE **********/
+
+  </script>
+
+  <!-- Your bot logic (must define getBotReply) -->
+  <script src="uzbgptanswers.js"></script>
+
+  <!-- Search helper (must define searchDuckDuckGo for client-side scraping or proxy) -->
+  <script src="search.js"></script>
+
+</body>
+</html>
